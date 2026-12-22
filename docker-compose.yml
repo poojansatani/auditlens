@@ -1,0 +1,51 @@
+name: auditlens
+# Local use only: there is no login, so the app listens on this computer alone
+# and the database is not reachable from outside Docker.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: auditlens
+      POSTGRES_PASSWORD: auditlens
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U auditlens
+      interval: 2s
+      retries: 30
+
+  app:
+    build: {context: ., dockerfile: docker/api.Dockerfile}
+    image: auditlens-app
+    environment: &env
+      DATABASE_URL: postgresql://auditlens:auditlens@db/auditlens
+    ports: ["127.0.0.1:8090:8000"]
+    depends_on: {db: {condition: service_healthy}}
+
+  # docker compose run --rm pipeline
+  pipeline:
+    profiles: [jobs]
+    build: {context: ., dockerfile: docker/pipeline.Dockerfile}
+    image: auditlens-pipeline
+    environment: *env
+    volumes: ["./data:/app/data"]
+    depends_on: {db: {condition: service_healthy}}
+
+  # docker compose run --rm test-api
+  test-db:
+    profiles: [test]
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: test, POSTGRES_PASSWORD: test}
+    tmpfs: /var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -U test
+      interval: 2s
+      retries: 30
+  test-api:
+    profiles: [test]
+    image: auditlens-app
+    environment: {TEST_DATABASE_URL: "postgresql://test:test@test-db/test"}
+    command: python -m pytest -q -p no:cacheprovider tests/test_api.py
+    depends_on: {test-db: {condition: service_healthy}}
+
+volumes:
+  db:
